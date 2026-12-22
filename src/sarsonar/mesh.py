@@ -1,8 +1,8 @@
 '''
 Triangle meshes for the ray tracer: an OBJ reader, a ground plane, and per-triangle materials.
 
-A scene is one Mesh: vertices, triangles, their normals and edges, and the r,a,i,d,s material of
-every triangle. load_mesh builds one from an .obj file, optionally standing it on a large ground plane.
+A scene is one Mesh: vertices, triangles, their normals and edges, and the r,a,i,d,s,alpha material
+of every triangle. load_mesh builds one from an .obj file, optionally standing it on a large ground plane.
 '''
 import logging
 import math
@@ -13,6 +13,7 @@ import numpy as np
 import torch
 
 from .geometry import rotation_matrix_xyz
+from .lobe import with_alpha
 
 log = logging.getLogger(__name__)
 
@@ -26,8 +27,9 @@ class Mesh:
         verts (V,3): vertex positions, float32
         faces (F,3): vertex indices of each triangle, int64
         normals (F,3): unit normal of each triangle
-        materials (F,5): r,a,i,d,s of each triangle (reflectivity, absorption, directional
-            scattering, diffuse scattering, overall scattering), normalized so r+a+s = i+d = 1
+        materials (F,6): r,a,i,d,s,alpha of each triangle (reflectivity, absorption, directional
+            scattering, diffuse scattering, overall scattering, directional lobe exponent),
+            normalized so r+a+s = i+d = 1
         edge_1, edge_2 (F,3): v1 - v0 and v2 - v0 of each triangle, cached for Moller-Trumbore
     '''
     verts: torch.Tensor
@@ -51,7 +53,7 @@ class Mesh:
 
     @classmethod
     def from_tensors(cls, verts, faces, materials):
-        '''Build a Mesh from vertices, triangles and (F,5) materials, deriving normals and edges.'''
+        '''Build a Mesh from vertices, triangles and (F,6) materials, deriving normals and edges; (F,5) gets alpha 5.'''
         face_verts = verts[faces]  # (F,3,3)
         edge_1 = face_verts[:, 1] - face_verts[:, 0]  # (F,3)
         edge_2 = face_verts[:, 2] - face_verts[:, 0]  # (F,3)
@@ -90,20 +92,22 @@ def read_obj(path):
 
 def correct_material_properties(properties):
     '''
-    Normalize (...,5) r,a,i,d,s materials so r+a+s = 1 and i+d = 1.
+    Normalize (...,6) r,a,i,d,s,alpha materials so r+a+s = 1 and i+d = 1; (...,5) gets alpha 5.
 
-    The baselines give unnormalized weights, e.g. (1, 1, 100, 0.1, 0.9), so this is the usual path
-    rather than a repair.
+    The baselines give unnormalized weights, e.g. (1, 1, 100, 0.1, 0.9, 5), so this is the usual
+    path rather than a repair. alpha passes through, and must be >= 0.
     '''
-    assert properties.shape[-1] == 5, 'Properties should have shape (..., 5)'
-    r, a, i, d, s = properties.unbind(-1)
+    properties = with_alpha(properties)
+    r, a, i, d, s, alpha = properties.unbind(-1)
     if not torch.allclose(r + s + a, torch.ones_like(r)):
         total = r + s + a
         r, s, a = r / total, s / total, a / total
     if not torch.allclose(i + d, torch.ones_like(i)):
         total = i + d
         i, d = i / total, d / total
-    return torch.stack((r, a, i, d, s), dim=-1)
+    if not bool((alpha >= 0).all()):
+        raise ValueError('alpha must be >= 0, got a minimum of %r' % float(alpha.min()))
+    return torch.stack((r, a, i, d, s, alpha), dim=-1)
 
 
 def make_ground(size, ground_dim=2, ground_level=0.0, max_triangle_len=0.1, device='cpu'):
@@ -143,8 +147,8 @@ def load_mesh(path,
               level_with_ground=True,
               ground=True,
               ground_dim=2,
-              obj_raids=(1.0, 1.0, 100.0, 0.1, 0.9),
-              ground_raids=(1.0, 1.0, 1.0, 5, 0.1),
+              obj_raidsa=(1.0, 1.0, 100.0, 0.1, 0.9, 5.0),
+              ground_raidsa=(1.0, 1.0, 1.0, 5, 0.1, 5.0),
               material_file=None,
               device='cpu',
               ):
@@ -164,10 +168,11 @@ def load_mesh(path,
         x_flip (bool): mirror the object along x
         level_with_ground (bool): translate the object so its lowest point sits at 0 along ground_dim
         ground (bool): add a 200 x 200 ground plane at 0 along ground_dim
-        obj_raids (5,): r,a,i,d,s of every object triangle, unless there is a .mp file
-        ground_raids (5,): r,a,i,d,s of every ground triangle
-        material_file (str): .mp file of one "r a i d s" line per object triangle; None uses the
-            .obj's sibling .mp if there is one, else obj_raids
+        obj_raidsa (6,): r,a,i,d,s,alpha of every object triangle, unless there is a .mp file;
+            5 values take alpha 5
+        ground_raidsa (6,): r,a,i,d,s,alpha of every ground triangle
+        material_file (str): .mp file of one "r a i d s alpha" line per object triangle, or
+            "r a i d s" for alpha 5; None uses the .obj's sibling .mp if there is one, else obj_raidsa
         device: where the Mesh lives
     outputs:
         mesh (Mesh)
@@ -198,12 +203,12 @@ def load_mesh(path,
     # per triangle materials from a .mp file if there is one
     mp_path = os.path.splitext(path)[0] + '.mp' if material_file is None else material_file
     if material_file is not None or os.path.exists(mp_path):
-        raids = torch.tensor(np.loadtxt(mp_path, ndmin=2), device=device, dtype=torch.float32)  # (F,5)
-        assert raids.shape == (faces.shape[0], 5), \
-            '%s: %s rows, mesh has %d triangles' % (mp_path, tuple(raids.shape), faces.shape[0])
+        raidsa = with_alpha(torch.tensor(np.loadtxt(mp_path, ndmin=2), device=device, dtype=torch.float32))  # (F,6)
+        if raidsa.shape[0] != faces.shape[0]:
+            raise ValueError('%s: %d rows, mesh has %d triangles' % (mp_path, raidsa.shape[0], faces.shape[0]))
         log.info('per-triangle materials from %s', mp_path)
     else:
-        raids = torch.tensor(obj_raids, device=device, dtype=torch.float32).reshape(1, 5).repeat(faces.shape[0], 1)
+        raidsa = with_alpha(torch.tensor(obj_raidsa, device=device, dtype=torch.float32)).reshape(1, 6).repeat(faces.shape[0], 1)
 
     if ground:
         size = 200
@@ -211,11 +216,11 @@ def load_mesh(path,
                                                  max_triangle_len=size / 100.0, device=device)
         faces = torch.cat([faces, ground_faces + verts.shape[0]], dim=0)
         verts = torch.cat([verts, ground_verts], dim=0)
-        ground_mat = torch.tensor(ground_raids, device=device, dtype=torch.float32).reshape(1, 5)
-        raids = torch.cat([raids, ground_mat.repeat(ground_faces.shape[0], 1)], dim=0)
+        ground_mat = with_alpha(torch.tensor(ground_raidsa, device=device, dtype=torch.float32)).reshape(1, 6)
+        raidsa = torch.cat([raidsa, ground_mat.repeat(ground_faces.shape[0], 1)], dim=0)
 
     log.info('load_mesh: verts=%d faces=%d', verts.shape[0], faces.shape[0])
-    return Mesh.from_tensors(verts, faces, raids)
+    return Mesh.from_tensors(verts, faces, raidsa)
 
 
 def default_device():

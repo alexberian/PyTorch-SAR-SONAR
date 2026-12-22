@@ -45,8 +45,8 @@ MAPS = {
 def flat_plate_scene(size, baseline, device=None):
     '''A size x size plate on the xy plane (normal +z, centered at the origin) with the baseline's object materials.'''
     verts, faces = make_ground(size, 2, ground_level=0.0, max_triangle_len=size / 8, device=device)
-    raids = torch.tensor(baseline['obj_raids'], device=device, dtype=torch.float32).reshape(1, 5).repeat(faces.shape[0], 1)
-    return Mesh.from_tensors(verts, faces, raids)
+    raidsa = torch.tensor(baseline['obj_raidsa'], device=device, dtype=torch.float32).reshape(1, -1).repeat(faces.shape[0], 1)
+    return Mesh.from_tensors(verts, faces, raidsa)
 
 
 def flat_plate_baseline(size, baseline):

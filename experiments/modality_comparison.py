@@ -62,7 +62,7 @@ def main():
     args = parser.parse_args()
 
     # the three baselines must share one scene for one mesh load to serve them
-    for key in ('object_x_flip', 'object_rotate_xyz', 'obj_raids', 'ground_raids'):
+    for key in ('object_x_flip', 'object_rotate_xyz', 'obj_raidsa', 'ground_raidsa'):
         assert SAR_BASELINE[key] == SSS_BASELINE[key] == FLS_BASELINE[key], key
 
     obj_ids = sorted(os.listdir(os.path.join(SRN_CARS_DIR, args.split)))

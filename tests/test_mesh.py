@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import torch
 
 from sarsonar import load_mesh, read_obj
@@ -41,11 +42,43 @@ def test_ground_plane():
     assert torch.all(mesh.normals[bare.num_faces:, 2] > 0.999)
 
 
-def test_per_triangle_materials(tmp_path):
-    verts, faces = read_obj(SPHERE)
+def _sphere_with_mp(tmp_path, rows):
     obj = tmp_path / 'sphere.obj'
     obj.write_text(open(SPHERE).read())
+    np.savetxt(tmp_path / 'sphere.mp', rows)
+    return str(obj)
+
+
+def test_per_triangle_materials(tmp_path):
+    # a 5-column .mp is r a i d s, and gets the default alpha of 5
+    _, faces = read_obj(SPHERE)
     raids = np.tile([0.5, 0.2, 0.7, 0.3, 0.3], (len(faces), 1))
-    np.savetxt(tmp_path / 'sphere.mp', raids)
-    mesh = load_mesh(str(obj), ground=False)
-    torch.testing.assert_close(mesh.materials, torch.tensor(raids, dtype=torch.float32))
+    mesh = load_mesh(_sphere_with_mp(tmp_path, raids), ground=False)
+    want = np.concatenate((raids, np.full((len(faces), 1), 5.0)), axis=1)
+    torch.testing.assert_close(mesh.materials, torch.tensor(want, dtype=torch.float32))
+
+
+def test_per_triangle_alpha(tmp_path):
+    _, faces = read_obj(SPHERE)
+    raidsa = np.tile([0.5, 0.2, 0.7, 0.3, 0.3, 5.0], (len(faces), 1))
+    raidsa[::2, 5] = 20.0
+    mesh = load_mesh(_sphere_with_mp(tmp_path, raidsa), ground=True, ground_raidsa=(1, 1, 1, 5, 0.1, 2.5))
+    torch.testing.assert_close(mesh.materials[:len(faces)], torch.tensor(raidsa, dtype=torch.float32))
+    assert torch.all(mesh.materials[len(faces):, 5] == 2.5)
+
+
+def test_uniform_materials_take_five_or_six_values():
+    five = load_mesh(SPHERE, ground=False, obj_raidsa=(1.0, 1.0, 100.0, 0.1, 0.9))
+    six = load_mesh(SPHERE, ground=False, obj_raidsa=(1.0, 1.0, 100.0, 0.1, 0.9, 5.0))
+    torch.testing.assert_close(five.materials, six.materials, rtol=0, atol=0)
+    assert torch.all(load_mesh(SPHERE, ground=False, obj_raidsa=(1, 1, 1, 1, 1, 0.5)).materials[:, 5] == 0.5)
+
+
+def test_bad_materials(tmp_path):
+    _, faces = read_obj(SPHERE)
+    with pytest.raises(ValueError, match='alpha'):
+        load_mesh(SPHERE, ground=False, obj_raidsa=(1, 1, 1, 1, 1, -1))
+    with pytest.raises(ValueError, match='columns'):
+        load_mesh(_sphere_with_mp(tmp_path, np.ones((len(faces), 4))), ground=False)
+    with pytest.raises(ValueError, match='rows'):
+        load_mesh(_sphere_with_mp(tmp_path, np.ones((len(faces) - 1, 6))), ground=False)

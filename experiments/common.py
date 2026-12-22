@@ -34,7 +34,7 @@ SPHERE_OBJ = os.path.join(REPO_DIR, 'tests', 'data', 'sphere.obj')
 
 
 def _tuplify(value):
-    # JSON has no tuples; raids and rotations are tuples to their callers
+    # JSON has no tuples; raidsa and rotations are tuples to their callers
     if isinstance(value, list):
         return tuple(_tuplify(v) for v in value)
     if isinstance(value, dict):
@@ -151,8 +151,8 @@ def baseline_mesh(b, path=None, device=None):
         x_flip=b['object_x_flip'],
         level_with_ground=b.get('level_with_ground', True),
         ground=b.get('make_ground', True),
-        obj_raids=b['obj_raids'],
-        ground_raids=b['ground_raids'],
+        obj_raidsa=b['obj_raidsa'],
+        ground_raidsa=b['ground_raidsa'],
         material_file=b.get('material_file'),
         device=device or default_device(),
     )
@@ -182,9 +182,21 @@ def sar_kwargs(b):
     )
 
 
+def sar_pose(b, device):
+    '''
+    (1,4,4) aperture center of a SAR baseline: its srncars pose file, or with pose_num None, the
+    look from azimuth_deg, elevation_deg at sensor_distance.
+    '''
+    if b['pose_num'] is None:
+        # built on the CPU and then moved, as the research code builds it, so the pose is bit-identical
+        return sarsonar.pose_matrix(b['azimuth_deg'], b['elevation_deg'], b['sensor_distance']).reshape(1, 4, 4).to(device)
+    return load_pose(b['obj_id'], b['pose_num'], device)
+
+
 def render_sar(b, seed=None, mesh=None, octree=None, return_pulses=False, device=None):
     '''
-    SAR image of a baseline's srncars view, the aperture centered on the pose file's camera.
+    SAR image of a baseline's srncars view, the aperture centered on the pose file's camera, or on
+    an explicit look (see sar_pose).
 
     inputs:
         b (dict): a SAR baseline, any key overridden
@@ -198,7 +210,7 @@ def render_sar(b, seed=None, mesh=None, octree=None, return_pulses=False, device
         np.random.seed(seed)
         torch.manual_seed(seed)
     mesh = mesh if mesh is not None else baseline_mesh(b, device=device)
-    pose = load_pose(b['obj_id'], b['pose_num'], device)
+    pose = sar_pose(b, device)
     out = sarsonar.sar_image(mesh, pose, octree=octree, return_pulses=return_pulses, **sar_kwargs(b))
     if return_pulses:
         return out[0][0], out[1]

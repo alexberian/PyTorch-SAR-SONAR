@@ -8,3 +8,22 @@ dist/
 !docs/*.png
 experiments/figures/
 experiments/data/
+!paper/figs/*.png
+
+# LaTeX build output
+*.aux
+*.bbl
+*.blg
+*.log
+*.out
+*.synctex.gz
+*.fdb_latexmk
+*.fls
+*.toc
+*.lof
+*.lot
+*.bcf
+*.run.xml
+*.dvi
+*.xdv
+paper/*.pdf

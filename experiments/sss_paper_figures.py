@@ -3,6 +3,7 @@ The paper's side scan sonar sweeps: one stitched figure each, figures/side_scan_
 
     num_ray_width   Figure "side-scan azimuth rays": azimuth rays per ping under a 4 deg beam
     beam_width      Appendix "Sonar Beam Width": the along-track beam
+    lobe_alpha      Appendix "Directional Lobe Exponent": alpha from 1 to 100 on every triangle
 
 Every panel is config.json's side_scan_sonar_baseline with the swept keys changed.
 
@@ -12,7 +13,7 @@ Every panel is config.json's side_scan_sonar_baseline with the swept keys change
 '''
 import numpy as np
 
-from common import sweep_main
+from common import SSS_BASELINE, sweep_main
 
 
 def _sweeps():
@@ -35,7 +36,16 @@ def _sweeps():
         titles=['%d Az Rays, %.0f deg Beam' % (n, ray_width_beam_deg) for n in ray_width_vals],
     )
 
-    return dict(num_ray_width=num_ray_width, beam_width=beam_width)
+    # directional lobe exponent, as sar_paper_figures.py's lobe_alpha: the same alpha on every
+    # triangle of the car and the seafloor
+    alpha_vals = np.logspace(0, 2, 6).tolist()
+    lobe_alpha = dict(
+        vary={'obj_raidsa': [(*SSS_BASELINE['obj_raidsa'][:5], a) for a in alpha_vals],
+              'ground_raidsa': [(*SSS_BASELINE['ground_raidsa'][:5], a) for a in alpha_vals]},
+        titles=[r'$\alpha$: %.3g' % a for a in alpha_vals],
+    )
+
+    return dict(num_ray_width=num_ray_width, beam_width=beam_width, lobe_alpha=lobe_alpha)
 
 
 SWEEPS = _sweeps()

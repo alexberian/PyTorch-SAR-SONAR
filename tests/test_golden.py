@@ -1,7 +1,7 @@
 '''
 Golden fingerprints of the three scatter accumulators on a sphere over a ground plane, recorded from
 the research code behind the paper. A count must match exactly; sums of real and imaginary parts
-within RTOL.
+within RTOL. The alpha 100 cases narrow the sphere's directional lobe, leaving the ground's at 5.
 
 Regenerate after an intended change with:  python tests/test_golden.py --record
 '''
@@ -53,13 +53,25 @@ GOLDEN = {
         'maps': (6144, 1.0861379572e+04, 0.0000000000e+00, 7.0999932289e+00),
         'range': (4367, 3.4078427491e+04, 0.0000000000e+00, 1.8021507263e+02),
     },
+    'planar 2 bounce alpha 100': {
+        'energy': (10443, -8.0070396021e-03, 6.0496843899e-03, 1.1756748427e-04),
+        'maps': (12288, 1.9388908794e+04, 0.0000000000e+00, 4.1005740166e+00),
+        'range': (10443, 6.8901203158e+04, 0.0000000000e+00, 4.9523815155e+01),
+    },
+    'side scan alpha 100': {
+        'arrival_azimuth': (4367, -1.2216744125e+03, 0.0000000000e+00, 1.3628024292e+02),
+        'azimuth': (4367, 1.5338709664e+02, 0.0000000000e+00, 1.4999999046e+01),
+        'energy': (4367, 4.9347220071e-03, -1.8302596862e-03, 1.0148588335e-03),
+        'maps': (6144, 1.0876314634e+04, 0.0000000000e+00, 7.0999932289e+00),
+        'range': (4367, 3.4078427491e+04, 0.0000000000e+00, 1.8021507263e+02),
+    },
 }
 
 
-def _test_scene(device):
+def _test_scene(device, sphere_alpha=5.0):
     '''Sphere over a ground plane: gives real second bounces and real occlusion.'''
     return load_mesh(SPHERE, rotate_xyz=(0.0, 0.0, 0.0), normalize=False, ground=True,
-                     obj_raids=(1.0, 1.0, 0.9, 0.1, 1.0), ground_raids=(0.1, 0.1, 0.1, 0.9, 1.0),
+                     obj_raidsa=(1.0, 1.0, 0.9, 0.1, 1.0, sphere_alpha), ground_raidsa=(0.1, 0.1, 0.1, 0.9, 1.0, 5.0),
                      device=device)
 
 
@@ -149,6 +161,15 @@ def _wrapper_cases(device):
                                                           debug_gif=True, water_absorption=absorption, **fan)
         yield ('side scan absorption %.2f' % absorption,
                _fingerprint(range=r, energy=e, azimuth=a, arrival_azimuth=rx, maps=maps))
+
+    # two alphas in one scene, so two polynomial orders in one lookup table
+    mesh = _test_scene(device, sphere_alpha=100.0)
+    r, e, maps = accumulate_scatters(mesh, trajectory, num_bounce=2, wavelength=0.03, debug_gif=True, **grid)
+    yield 'planar 2 bounce alpha 100', _fingerprint(range=r, energy=e, maps=maps)
+
+    r, e, a, rx, maps = accumulate_scatters_side_scan(mesh, poses, num_bounce=2, wavelength=0.03,
+                                                      debug_gif=True, water_absorption=0.0, **fan)
+    yield 'side scan alpha 100', _fingerprint(range=r, energy=e, azimuth=a, arrival_azimuth=rx, maps=maps)
 
 
 def test_golden_fingerprints(device):

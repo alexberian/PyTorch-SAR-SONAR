@@ -1,9 +1,10 @@
 '''
 Figure "materials": a CVDomes car rendered with each of the two .mp files convert_cvdomes.py writes
 next to its .obj -- one constant PEC material, and the per-triangle CVDomes materials. Writes the
-four subfloats, first-bounce energy of the center pulse on top and the SAR image below, as
-figures/cvdomes_materials_<material>_<row>.png, plus a titled stitch of all four, and prints the
-per-triangle vs constant levels the paper quotes.
+six subfloats, first-bounce energy of the center pulse, the SAR image and the side scan image, as
+figures/cvdomes_materials_<material>_<energy|sar|sss>.png, plus titled stitches, and prints the
+per-triangle vs constant levels the paper quotes. The side scan is config.json's baseline (pose,
+seafloor, display) on the same car mesh.
 
     python convert_cvdomes.py
     python render_cvdomes.py
@@ -16,8 +17,8 @@ import torch
 import sarsonar
 from sarsonar.display import db_compress
 
-from common import CVDOMES_DIR, default_device, figures_path
-from convert_cvdomes import PEC_RAIDS, cvdomes_ground_raids
+from common import CVDOMES_DIR, SSS_BASELINE, default_device, figures_path, render_side_scan
+from convert_cvdomes import PEC_RAIDSA, cvdomes_ground_raidsa
 from paper_figure_layout import stitch_panels
 
 OBJ_NAME = 'Camry_06212012.obj'
@@ -37,8 +38,8 @@ MESH_KWARGS = dict(
     ground       = True,
     normalize    = False,
     scale        = 0.05,
-    obj_raids    = PEC_RAIDS,   # unused, every render has a .mp
-    ground_raids = cvdomes_ground_raids(),
+    obj_raidsa    = PEC_RAIDSA,   # unused, every render has a .mp
+    ground_raidsa = cvdomes_ground_raidsa(),
     x_flip       = False,
     rotate_xyz   = (90.0, 0.0, 90.0),
 )
@@ -51,7 +52,7 @@ SAR_KWARGS = dict(
     spatial_bw           = 3680 / RESOLUTION_MM,
     spatial_fs           = 3680 / RESOLUTION_MM,
     waveform             = 'sinc',
-    wavelength           = 0.5,
+    wavelength           = 0.1,
     use_sig_magnitude    = False,
     snr_db               = 50,
     image_width          = 128,
@@ -67,6 +68,15 @@ SAR_KWARGS = dict(
     signal_interpolation = 'bilinear',
     cbp_batch_size       = 4096,
     num_bounce           = 2,
+)
+
+
+# the side scan baseline on the same car mesh; the .mp replaces obj_raidsa
+SSS_KWARGS = dict(
+    SSS_BASELINE,
+    mesh_scale        = MESH_KWARGS['scale'],
+    object_x_flip     = MESH_KWARGS['x_flip'],
+    object_rotate_xyz = MESH_KWARGS['rotate_xyz'],
 )
 
 
@@ -112,6 +122,29 @@ def main():
     for i, key in enumerate(keys):
         stitch_panels([panels[i]], [''], figures_path('cvdomes_materials_%s.png' % key),
                       **{k: v[i] for k, v in style.items()})
+
+    render_sss(obj_path, name, device)
+
+
+def render_sss(obj_path, name, device):
+    '''The side scan row: both materials on one dB scale referenced to their shared peak, as the SAR row.'''
+    amplitudes = []
+    for suffix in MATERIALS:
+        mp_path = os.path.splitext(obj_path)[0] + suffix + '.mp'
+        b = dict(SSS_KWARGS, override_obj_path=obj_path, material_file=mp_path)
+        amplitudes.append(render_side_scan(b, device=device)[0].detach().cpu().numpy())
+
+    print('per-triangle re constant: side scan peak %.1f dB, side scan energy %.1f dB' % (
+        20 * np.log10(amplitudes[1].max() / amplitudes[0].max()),
+        10 * np.log10((amplitudes[1] ** 2).sum() / (amplitudes[0] ** 2).sum())))
+    db_floor = SSS_KWARGS['db_floor']
+    peak = max(a.max() for a in amplitudes)
+    panels = [db_compress(a, peak, db_floor) for a in amplitudes]
+    style = dict(vmin=db_floor, vmax=0, cbar_label='dB re shared peak', cbar_tick_fmt='%.0f dB')
+    stitch_panels(panels, ['%s, sss' % t for t in MATERIALS.values()],
+                  figures_path('cvdomes_%s_materials_sss.png' % name), ncols=2, **style)
+    for panel, title in zip(panels, MATERIALS.values()):
+        stitch_panels([panel], [''], figures_path('cvdomes_materials_%s_sss.png' % title), **style)
 
 
 if __name__ == '__main__':

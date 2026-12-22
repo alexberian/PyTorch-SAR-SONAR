@@ -40,6 +40,14 @@ def test_sar_return_pulses(mesh):
     assert (maps['depth'] > 0).all()  # the ground plane catches every ray
 
 
+def test_alpha_changes_render(device):
+    # alpha 3 is not in the shipped table, so this also fits its polynomial
+    images = [sarsonar.render_sar(sarsonar.load_mesh(SPHERE, device=device, obj_raidsa=(1, 1, 100, 0.1, 0.9, alpha)),
+                                  azimuth_deg=20.0, elevation_deg=40.0, **SMALL['sar']) for alpha in (5.0, 3.0)]
+    assert torch.isfinite(images[1]).all()
+    assert not torch.equal(images[0], images[1])
+
+
 def test_render_from_path_is_deterministic(device):
     a = sarsonar.render_fls(SPHERE, device=device, **SMALL['fls'])
     b = sarsonar.render_fls(SPHERE, device=device, **SMALL['fls'])
