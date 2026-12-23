@@ -38,11 +38,13 @@ Any renderer argument can be changed from the command line with `--set`, e.g.
 
 | | sensor | image rows | image columns | `render_*` default distance |
 |---|---|---|---|---|
-| `render_sar` | spotlight SAR, a linear aperture of planar wavefront pulses, back projected | ground plane | ground plane | 1.3 |
+| `render_sar` | spotlight SAR, a linear aperture of planar wavefront pulses, back projected coherently | ground plane | ground plane | 1.3 |
 | `render_side_scan` | straight track abeam of the object, one ray fan per ping | slant range | along track | 7.5 |
 | `render_fls` | one ray fan, beam steered across azimuth | range | azimuth | 7.5 |
 
-Every default is the baseline from the paper. `sar_image`, `side_scan_image` and `fls_image`
+Every default is the baseline from the paper, with two exceptions for SAR: `render_sar` sums the pulses
+coherently, where the paper's experiments back project their magnitudes (`use_sig_magnitude=True`), and it
+adds no receiver noise (the paper uses `snr_db=50`). `sar_image`, `side_scan_image` and `fls_image`
 take explicit poses or sensor positions and document every parameter.
 
 ## Conventions

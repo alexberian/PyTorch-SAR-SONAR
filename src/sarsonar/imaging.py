@@ -97,8 +97,8 @@ def projected_CBP(
         trajectory: (T,P,3) - the location of the sensor for each pulse
         image_plane_rotation_deg: (T,) - the rotation angle of the image plane in degrees.
         spatial_fs: float - the spatial frequency sampling rate
-        coherent_integration: bool - determines if phase correction is used on the samples.
-            requires that the signal be complex values and wavelength is provided.
+        coherent_integration: bool - removes the round trip carrier phase at every pixel's range, so
+            the pulses sum in phase. requires that the signal be complex values and wavelength is provided.
         wavelength: float or None - wavelength for coherent integration.
         signal_interpolation: str - 'bilinear' or 'sinc', how each pulse is read at a pixel's range
     outputs:
@@ -107,7 +107,7 @@ def projected_CBP(
     # gather shape constants
     T,P,Z = signal.shape
 
-    # phase correction for coherent integration
+    coherent = False
     if coherent_integration:
         if wavelength is None:
             warnings.warn(
@@ -120,7 +120,7 @@ def projected_CBP(
                 'skipping phase correction.'
             )
         else:
-            signal = signal * torch.exp( -4j * np.pi * sample_z / wavelength )
+            coherent = True
 
     # calculate sqrt(w_1*2 + w_2*2) because i use it alot in this function
     forward_vector = -trajectory/torch.norm(trajectory,dim=-1,keepdim=True) # (T,P,3)
@@ -136,6 +136,14 @@ def projected_CBP(
     # convert to ground plane fs
     projected_fs = spatial_fs * ground_vec_mag.reshape(T,P) # (T,P,1)
 
+    # split the carrier exp(4j pi z / wavelength) into its phase at the origin's range, removed here,
+    # and a frequency along projected_r, which CBP_2D removes at each pixel
+    carrier = None
+    if coherent:
+        origin_range = torch.linalg.vector_norm(trajectory,dim=-1,keepdim=True) # (T,P,1)
+        signal = signal * torch.exp( -4j * np.pi * origin_range / wavelength )
+        carrier = 2 / wavelength * ground_vec_mag.reshape(T,P) # (T,P)
+
     # run the 2D CBP
     sar_image = CBP_2D(
         signal,
@@ -149,6 +157,7 @@ def projected_CBP(
         image_plane_height       = image_plane_height,
         batch_size               = batch_size,
         signal_interpolation     = signal_interpolation,
+        carrier                  = carrier,
     ) # (T,H,W)
     
     return sar_image
@@ -165,6 +174,7 @@ def CBP_2D( pf,
             image_plane_height = 1,
             batch_size = None,
             signal_interpolation = 'bilinear',
+            carrier = None,
     ):
     '''
     Convolutional back projection algorithm in 2D
@@ -177,6 +187,9 @@ def CBP_2D( pf,
         image_plane_rotation_def: (N,) - the rotation angle of the image plane in degrees. 0 degrees means the top left of the image plane is aligned with the +y and -x axes
         batch_size: int or None - pixels interpolated per pass under sinc interpolation
         signal_interpolation: str - 'bilinear' or 'sinc', see interpolate_samples
+        carrier: (N,P) or None - carrier frequency of each projection function in cycles per unit r.
+            It is removed after the interpolation: shifting the samples instead would need
+            interpolation_fs > bandwidth + 2*carrier to keep them from aliasing
 
     outputs:
         image: (N,H,W) - the computed image
@@ -198,7 +211,11 @@ def CBP_2D( pf,
 
     # filter with |r| in frequency domain (equation 2.30)
     pf_freq = torch.fft.fftshift(torch.fft.fft(pf, dim=-1), dim=-1)  # (N,P,R)
-    filtered_pf_freq = pf_freq * torch.abs(r.reshape(N,P,R)) # (N,P,R)
+    ramp = r.reshape(N,P,R)  # linear in the bin index, so it stands in for frequency
+    if carrier is not None:
+        # the same ramp, centered on the carrier; one unit of frequency is R / fs^2 units of r
+        ramp = ramp - (carrier * R / interpolation_fs**2).reshape(N,P,1)
+    filtered_pf_freq = pf_freq * torch.abs(ramp) # (N,P,R)
     filtered_pf = torch.fft.ifft(torch.fft.ifftshift(filtered_pf_freq, dim=-1), dim=-1)  # (N,P,R)
 
     # create grid of target image cooordinates on the ground plane
@@ -226,6 +243,9 @@ def CBP_2D( pf,
         interpolation_fs = interpolation_fs.reshape(N,P,1,1),
         batch_size = batch_size,
     ) # (N,P,T)
+
+    if carrier is not None:
+        interpolated_r_points = interpolated_r_points * torch.exp( -2j * np.pi * carrier.reshape(N,P,1) * r_coord ) # (N,P,T)
     
     # integrate over theta (eqation 2.31)
     image = torch.sum(interpolated_r_points, dim=1) / (4*np.pi**2)  # (N,T)

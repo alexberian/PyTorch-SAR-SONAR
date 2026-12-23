@@ -96,7 +96,7 @@ def sar_image(mesh, poses,
               region_radius=1.4,
               snr_db=None,
               rng=None,
-              use_sig_magnitude=True,
+              use_sig_magnitude=False,
 
               # image
               image_width=128,
@@ -131,7 +131,10 @@ def sar_image(mesh, poses,
             >= the image plane's half diagonal
         snr_db (float): add complex Gaussian noise at this SNR; None is noiseless
         rng (np.random.Generator): noise source for snr_db
-        use_sig_magnitude (bool): back project the signal envelope rather than the complex signal
+        use_sig_magnitude (bool): back project the signal envelopes, so the pulses sum without their
+            phase. The default sums the complex signals coherently; without a wavelength there is no
+            phase to sum, so the envelopes are used either way. The paper's experiments set it to
+            True, except the CVDomes materials figure
         image_width/image_height (int): pixels
         image_plane_width/image_plane_height (float): ground plane extent of the image
         imaging_algorithm (str or sequence): 'cbp' or 'stripmap'; a sequence images one ray trace
@@ -190,7 +193,8 @@ def sar_image(mesh, poses,
         signals = apply_snr(signals.reshape(T, P * Z), snr_db, rng=rng).reshape(T, P, Z)
 
     complex_signals = signals
-    if use_sig_magnitude:
+    coherent = not use_sig_magnitude and wavelength is not None
+    if not coherent:
         signals = signals.abs()
 
     # every algorithm images the one signal above, so asking for several costs no extra ray trace
@@ -208,7 +212,7 @@ def sar_image(mesh, poses,
                 image_plane_height=image_plane_height,
                 batch_size=cbp_batch_size,
                 signal_interpolation=signal_interpolation,
-                coherent_integration=not use_sig_magnitude,
+                coherent_integration=coherent,
                 wavelength=wavelength,
             )
         elif algorithm == 'stripmap':
