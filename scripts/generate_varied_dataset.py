@@ -78,6 +78,11 @@ import sys
 import time
 import zlib
 
+# the SAR's per-pulse signal buffers change size every pulse, which fragments PyTorch's default
+# CUDA cache: an image using 3.8 GiB reserved 43.8, starving a second process on the GPU.
+# Expandable segments reserve 5.2 GiB for it and compute the same image. Set before torch is imported
+os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
+
 import numpy as np
 import torch
 from PIL import Image
